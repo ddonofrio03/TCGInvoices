@@ -416,7 +416,7 @@ function renderInvoiceModal(){
   const sub=invoiceSubtotal(inv),disc=num(inv.discount),tax=(sub-disc)*(num(inv.taxRate)/100),total=invoiceTotal(inv),paid=existing?invoicePaid(inv):0,bal=total-paid;
   const payments=existing?(store.payments||[]).filter(p=>p.invoiceId===inv.id):[];
   const payHtml=payments.length?`<div class="pay-list">${payments.map(p=>`<div class="pl-row"><span>${fmtDate(p.date)} · <b>${fmtMoney(p.amount)}</b> · ${escapeHtml(p.method||'')}${p.note?' · '+escapeHtml(p.note):''}</span><button class="del" style="color:var(--red);font-size:16px" onclick="delPayment('${p.id}')">×</button></div>`).join('')}</div>`:'';
-  const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay';ov.onclick=e=>{if(e.target===ov)closeModal();};
+  const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay';backdropClose(ov,closeModal);
   ov.innerHTML=`<div class="modal"><div class="modal-h"><h2>${existing?'Edit invoice '+escapeHtml(inv.number):'New invoice'}</h2><button class="x" onclick="closeModal()">×</button></div>
     <div class="modal-b">
       <div class="form-grid">
@@ -490,6 +490,10 @@ async function deleteInvoice(id){
   closeModal();render();toast('Invoice deleted');
 }
 function closeModal(){const o=$('#modalOverlay');if(o)o.remove();}
+// Close an overlay only when the press both starts and ends on the backdrop.
+// A plain click handler also fires when you drag-select text in a field and
+// release outside the dialog, which was closing forms mid-edit.
+function backdropClose(ov,close){let downOnBackdrop=false;ov.addEventListener('mousedown',e=>{downOnBackdrop=e.target===ov;});ov.addEventListener('click',e=>{if(e.target===ov&&downOnBackdrop)close();downOnBackdrop=false;});}
 
 /* ===== clients ===== */
 function renderClients(){
@@ -501,7 +505,7 @@ function renderClients(){
 function openClient(id){editingClient=id?JSON.parse(JSON.stringify(clientById(id))):{id:uid(),name:'',contactName:'',email:'',addressLines:[],__isNew:true};renderClientModal();}
 function renderClientModal(){
   const c=editingClient,existing=!c.__isNew;
-  const ov=document.createElement('div');ov.className='overlay';ov.id='clientOverlay';ov.onclick=e=>{if(e.target===ov)ov.remove();};
+  const ov=document.createElement('div');ov.className='overlay';ov.id='clientOverlay';backdropClose(ov,()=>ov.remove());
   ov.innerHTML=`<div class="modal" style="max-width:560px"><div class="modal-h"><h2>${existing?'Edit client':'New client'}</h2><button class="x" onclick="this.closest('.overlay').remove()">×</button></div>
     <div class="modal-b"><div class="form-grid">
       <label class="fld full"><span>Client / company name *</span><input id="clName" value="${escapeHtml(c.name)}" placeholder="e.g. RenUSA" /></label>
@@ -544,8 +548,8 @@ function renderPayments(){
   <div class="toolbar"><div class="grow"><input placeholder="Search invoice, client, method…" value="${escapeHtml(payFilter.q)}" oninput="payFilter.q=this.value;render()" /></div><select style="width:auto" onchange="payFilter.year=this.value;render()"><option value="all"${payFilter.year==='all'?' selected':''}>All years</option>${years.map(y=>`<option value="${y}"${payFilter.year===y?' selected':''}>${y}</option>`).join('')}</select></div>
   <div class="panel"><div class="panel-b" style="padding:0"><table class="tbl"><thead><tr><th>Date</th><th>Invoice</th><th>Client</th><th>Method</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
-function openPaymentPicker(){const open=(store.invoices||[]).filter(i=>invoiceBalance(i)>0.005).sort((a,b)=>(b.issueDate||'').localeCompare(a.issueDate||''));if(!open.length){toast('No invoices with an open balance','warn');return;}const opts=open.map(i=>`<option value="${i.id}">${escapeHtml(i.number)} · ${escapeHtml(clientName(i.clientId))} · bal ${fmtMoney(invoiceBalance(i))}</option>`).join('');const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay';ov.onclick=e=>{if(e.target===ov)closeModal();};ov.innerHTML=`<div class="modal" style="max-width:480px"><div class="modal-h"><h2>Record payment</h2><button class="x" onclick="closeModal()">×</button></div><div class="modal-b"><label class="fld"><span>Apply to invoice</span><select id="ppSel">${opts}</select></label></div><div class="modal-f"><span></span><div class="inline"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="openPaymentForm($('#ppSel').value)">Continue</button></div></div></div>`;closeModal();document.body.appendChild(ov);}
-function openPaymentForm(invoiceId){const inv=store.invoices.find(i=>i.id===invoiceId);if(!inv){toast('Invoice not found','err');return;}const bal=invoiceBalance(inv);const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay2';ov.style.zIndex=110;ov.onclick=e=>{if(e.target===ov)ov.remove();};ov.innerHTML=`<div class="modal" style="max-width:480px"><div class="modal-h"><h2>Payment · ${escapeHtml(inv.number)}</h2><button class="x" onclick="this.closest('.overlay').remove()">×</button></div><div class="modal-b"><p class="help" style="margin-bottom:14px">${escapeHtml(clientName(inv.clientId))} · Balance ${fmtMoney(bal)}</p><div class="form-grid"><label class="fld"><span>Date</span><input type="date" id="pfDate" value="${todayISO()}" /></label><label class="fld"><span>Amount</span><input type="number" step="0.01" id="pfAmt" value="${bal>0?bal.toFixed(2):''}" /></label><label class="fld"><span>Method</span><select id="pfMethod"><option>Check</option><option>ACH / transfer</option><option>Credit card</option><option>Cash</option><option>Wire</option><option>Other</option></select></label><label class="fld"><span>Note (optional)</span><input id="pfNote" placeholder="e.g. check #1043" /></label></div></div><div class="modal-f"><span></span><div class="inline"><button class="btn ghost" onclick="this.closest('.overlay').remove()">Cancel</button><button class="btn" onclick="savePayment('${inv.id}')">Save payment</button></div></div></div>`;document.body.appendChild(ov);}
+function openPaymentPicker(){const open=(store.invoices||[]).filter(i=>invoiceBalance(i)>0.005).sort((a,b)=>(b.issueDate||'').localeCompare(a.issueDate||''));if(!open.length){toast('No invoices with an open balance','warn');return;}const opts=open.map(i=>`<option value="${i.id}">${escapeHtml(i.number)} · ${escapeHtml(clientName(i.clientId))} · bal ${fmtMoney(invoiceBalance(i))}</option>`).join('');const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay';backdropClose(ov,closeModal);ov.innerHTML=`<div class="modal" style="max-width:480px"><div class="modal-h"><h2>Record payment</h2><button class="x" onclick="closeModal()">×</button></div><div class="modal-b"><label class="fld"><span>Apply to invoice</span><select id="ppSel">${opts}</select></label></div><div class="modal-f"><span></span><div class="inline"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="openPaymentForm($('#ppSel').value)">Continue</button></div></div></div>`;closeModal();document.body.appendChild(ov);}
+function openPaymentForm(invoiceId){const inv=store.invoices.find(i=>i.id===invoiceId);if(!inv){toast('Invoice not found','err');return;}const bal=invoiceBalance(inv);const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay2';ov.style.zIndex=110;backdropClose(ov,()=>ov.remove());ov.innerHTML=`<div class="modal" style="max-width:480px"><div class="modal-h"><h2>Payment · ${escapeHtml(inv.number)}</h2><button class="x" onclick="this.closest('.overlay').remove()">×</button></div><div class="modal-b"><p class="help" style="margin-bottom:14px">${escapeHtml(clientName(inv.clientId))} · Balance ${fmtMoney(bal)}</p><div class="form-grid"><label class="fld"><span>Date</span><input type="date" id="pfDate" value="${todayISO()}" /></label><label class="fld"><span>Amount</span><input type="number" step="0.01" id="pfAmt" value="${bal>0?bal.toFixed(2):''}" /></label><label class="fld"><span>Method</span><select id="pfMethod"><option>Check</option><option>ACH / transfer</option><option>Credit card</option><option>Cash</option><option>Wire</option><option>Other</option></select></label><label class="fld"><span>Note (optional)</span><input id="pfNote" placeholder="e.g. check #1043" /></label></div></div><div class="modal-f"><span></span><div class="inline"><button class="btn ghost" onclick="this.closest('.overlay').remove()">Cancel</button><button class="btn" onclick="savePayment('${inv.id}')">Save payment</button></div></div></div>`;document.body.appendChild(ov);}
 async function savePayment(invoiceId){
   const amt=num($('#pfAmt').value);
   if(amt<=0){toast('Enter an amount','warn');return;}
@@ -791,7 +795,7 @@ function openTrip(id){
   const t=id?(store.trips||[]).find(x=>x.id===id):null;
   editingTrip=t?Object.assign({},t):{id:uid(),state:'',startDate:todayISO(),endDate:todayISO(),purpose:'',travelDaysHome:true,__isNew:true};
   const e=editingTrip;
-  const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay';ov.onclick=ev=>{if(ev.target===ov)closeModal();};
+  const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay';backdropClose(ov,closeModal);
   ov.innerHTML=`<div class="modal" style="max-width:560px">
     <div class="modal-h"><h2>${e.__isNew?'Log a trip':'Edit trip'}</h2><button class="x" onclick="closeModal()">×</button></div>
     <div class="modal-b"><div class="form-grid">
@@ -836,7 +840,7 @@ function openOverride(iso){
     :cur.src==='carry'?`the ${escapeHtml(shortDate(cur.markDate||''))} mark, carried forward`
     :'nothing set yet';
   const sticky=existing?!!existing.sticky:true;
-  const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay2';ov.style.zIndex=110;ov.onclick=e=>{if(e.target===ov)ov.remove();};
+  const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay2';ov.style.zIndex=110;backdropClose(ov,()=>ov.remove());
   ov.innerHTML=`<div class="modal" style="max-width:460px">
     <div class="modal-h"><h2>${escapeHtml(fmtDate(iso))}</h2><button class="x" onclick="this.closest('.overlay').remove()">×</button></div>
     <div class="modal-b">
@@ -941,7 +945,7 @@ function renderImportModal(){
   const fields=[['number','Invoice number',true],['client','Client / customer',true],['issueDate','Issue date',false],['dueDate','Due date',false],['amount','Invoice total',true],['paid','Amount already paid',false],['status','Status',false],['title','Item title',false],['detail','Detail / description',false]];
   const hOpts=sel=>`<option value="">— ignore —</option>`+importState.headers.map(h=>`<option value="${escapeHtml(h)}"${importState.map[sel]===h?' selected':''}>${escapeHtml(h)}</option>`).join('');
   const sOpts=importState.sheets.map(s=>`<option value="${escapeHtml(s)}"${importState.sheet===s?' selected':''}>${escapeHtml(s)}</option>`).join('');
-  const ov=document.createElement('div');ov.className='overlay';ov.id='importOverlay';ov.onclick=e=>{if(e.target===ov)ov.remove();};
+  const ov=document.createElement('div');ov.className='overlay';ov.id='importOverlay';backdropClose(ov,()=>ov.remove());
   ov.innerHTML=`<div class="modal" style="max-width:820px"><div class="modal-h"><h2>Map your Excel columns</h2><button class="x" onclick="this.closest('.overlay').remove()">×</button></div><div class="modal-b">
     <div class="inline" style="margin-bottom:16px"><label class="fld" style="max-width:260px"><span>Sheet</span><select onchange="loadSheet(this.value);renderImportModal()">${sOpts}</select></label><div class="help" style="align-self:flex-end;padding-bottom:10px">${importState.rows.length} data rows detected</div></div>
     <div class="map-grid">${fields.map(([f,label,req])=>`<div class="ml">${label}${req?' <span style="color:var(--red)">*</span>':''}</div><select onchange="importState.map['${f}']=this.value;renderImportPreview()">${hOpts(f)}</select>`).join('')}</div>
