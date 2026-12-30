@@ -127,11 +127,11 @@
     .sidebar{position:fixed;top:0;left:0;height:100vh;z-index:60;transform:translateX(-100%);transition:transform .25s ease;box-shadow:0 14px 40px rgba(0,0,0,.35)}
     .sidebar.open{transform:translateX(0)}
     .backdrop.open{display:block}
-    .kpis{grid-template-columns:1fr 1fr}.grid2{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.content,.topbar{padding-left:18px;padding-right:18px}
+    .kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.kpi{padding:14px}.kpi .val{font-size:clamp(18px,5.2vw,27px)}.chart{gap:4px}.chart .bar-wrap{min-width:0}.chart .bv{font-size:9px}.grid2{grid-template-columns:1fr}.form-grid{grid-template-columns:1fr}.content,.topbar{padding-left:18px;padding-right:18px}
   }
   /* print */
   .print-only{display:none}
-  @media print{.app{display:none!important}.overlay{display:none!important}.print-only{display:block!important}body{background:#fff}@page{size:letter;margin:16mm}}
+  @media print{.app,.toast{display:none!important}.overlay{display:none!important}.print-only{display:block!important}body{background:#fff}@page{size:letter;margin:16mm}}
   #printArea{color:#1a1a1a;font-family:'Inter',sans-serif;font-size:14px}
   #printArea .pi-top{display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:6px}
   #printArea .pi-logo{max-height:66px;max-width:300px;object-fit:contain}
@@ -161,6 +161,19 @@
   #printArea .pt-tot .r{display:flex;justify-content:space-between;padding:6px 0;font-size:14px;border-bottom:1px solid #eee}
   #printArea .pt-tot .r.ad{font-weight:700;font-size:15.5px;border-bottom:none;border-top:2px solid #333;margin-top:4px;padding-top:10px}
   #printArea .pi-foot{margin-top:46px;font-size:12.5px;color:#666;border-top:1px solid #e5e5e5;padding-top:12px;white-space:pre-wrap}
+  /* printed reports */
+  #printArea .rpt h4{font-size:13.5px;margin:0 0 6px}
+  #printArea .rpt table.pt{margin-bottom:16px}
+  #printArea .rpt table.pt th{padding:6px 10px;font-size:11px;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #printArea .rpt table.pt td{padding:5px 10px;font-size:12px;font-variant-numeric:tabular-nums}
+  #printArea .rpt table.pt tr{break-inside:avoid}
+  #printArea .rpt table.pt tr.tot td{font-weight:700;border-top:2px solid #333;border-bottom:none}
+  #printArea .rp-sub{font-size:13px;color:#555;margin-top:5px}
+  #printArea .rp-to{margin-bottom:16px;font-size:13px;line-height:1.5} #printArea .rp-to .h{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:#777}
+  #printArea .rp-kpis{display:flex;border:1px solid #ddd;border-radius:6px;margin-bottom:18px}
+  #printArea .rp-kpis div{flex:1;padding:9px 12px;border-right:1px solid #ddd} #printArea .rp-kpis div:last-child{border-right:none}
+  #printArea .rp-kpis span{display:block;font-size:11px;color:#555} #printArea .rp-kpis b{font-size:16px}
+  #printArea .rp-note,#printArea .rp-foot{font-size:11px;color:#666;margin-top:8px}
   /* ===== state presence tracker ===== */
   .st-bar{position:relative;height:8px;border-radius:5px;background:#ece7db;overflow:hidden;min-width:110px}
   .st-bar i{position:absolute;left:0;top:0;height:100%;border-radius:5px}
@@ -198,7 +211,7 @@ let store=null, view='dashboard', editingInvoice=null, editingClient=null, impor
 /* ===== utilities ===== */
 const $=(s,el=document)=>el.querySelector(s);
 const uid=()=>'id_'+Math.random().toString(36).slice(2,10)+Date.now().toString(36).slice(-4);
-const todayISO=()=>new Date().toISOString().slice(0,10);
+const todayISO=()=>ymd(new Date()); // local date, so an evening entry on Dec 31 stays in the right year
 const num=v=>{const n=parseFloat(v);return isNaN(n)?0:n;};
 const fmtMoney=n=>{const c=store?.settings?.currency||'USD';try{return new Intl.NumberFormat('en-US',{style:'currency',currency:c}).format(n||0);}catch{return '$'+(Number(n)||0).toFixed(2);}};
 const fmtDate=iso=>{if(!iso)return '—';const d=new Date(iso+(iso.length===10?'T00:00:00':''));if(isNaN(d))return iso;return d.toLocaleDateString('en-US',{month:'long',day:'numeric',year:'numeric'});};
@@ -216,8 +229,64 @@ function clientById(id){return (store.clients||[]).find(c=>c.id===id)||null;}
 function clientName(id){const c=clientById(id);return c?c.name:'Unknown client';}
 function getClientByName(name){if(!name)return null;return (store.clients||[]).find(c=>c.name.trim().toLowerCase()===String(name).trim().toLowerCase());}
 
+/* ===== years =====
+   An invoice belongs to the year in its number (2027-EMP-001 is 2027 even if it
+   was issued Dec 30, 2026), falling back to the issue date. Payments belong to
+   the calendar year the money arrived. Drafts are never counted as billed. */
+function invoiceYear(inv){const m=/(?:^|\D)(20\d\d)(?!\d)/.exec(inv.number||'');if(m)return +m[1];return inv.issueDate?+inv.issueDate.slice(0,4):null;}
+function payYear(p){return p.date?+p.date.slice(0,4):null;}
+// Current year: the calendar year, or next year as soon as its first invoice exists.
+function activeYear(){const cal=new Date().getFullYear();return (store.invoices||[]).some(i=>invoiceYear(i)===cal+1)?cal+1:cal;}
+function pastYears(){const cur=activeYear(),ys=new Set();(store.invoices||[]).forEach(i=>ys.add(invoiceYear(i)));(store.payments||[]).forEach(p=>ys.add(payYear(p)));return Array.from(ys).filter(y=>y&&y<cur).sort((a,b)=>b-a);}
+function byIssueDesc(a,b){return (b.issueDate||'').localeCompare(a.issueDate||'')||(b.number||'').localeCompare(a.number||'');}
+// Undated, unnumbered invoices stay with the current year so they are never hidden.
+function invoicesIn(y){return (store.invoices||[]).filter(i=>(invoiceYear(i)||activeYear())===y).sort(byIssueDesc);}
+function paymentsIn(y){return (store.payments||[]).filter(p=>(payYear(p)||activeYear())===y).sort((a,b)=>(b.date||'').localeCompare(a.date||''));}
+function isBilled(inv){return invoiceState(inv)!=='draft';}
+function openBalance(inv){return isBilled(inv)?Math.max(0,invoiceBalance(inv)):0;}
+function sumOf(list,f){return list.reduce((s,x)=>s+f(x),0);}
+function invoiceOf(p){return (store.invoices||[]).find(i=>i.id===p.invoiceId)||null;}
+function yearStats(y){
+  const invs=invoicesIn(y).filter(isBilled),pays=paymentsIn(y);
+  const mk=()=>Array.from({length:12},()=>0);
+  const billedM=mk(),collectedM=mk();let billedOutside=0;
+  invs.forEach(i=>{const d=i.issueDate||'';if(+d.slice(0,4)===y)billedM[+d.slice(5,7)-1]+=invoiceTotal(i);else billedOutside+=invoiceTotal(i);});
+  pays.forEach(p=>{if(p.date)collectedM[+p.date.slice(5,7)-1]+=num(p.amount);});
+  const cl={};const at=id=>cl[id]=cl[id]||{id,name:clientName(id),count:0,billed:0,collected:0,open:0};
+  invs.forEach(i=>{const c=at(i.clientId);c.count++;c.billed+=invoiceTotal(i);c.open+=openBalance(i);});
+  let otherYears=0;
+  pays.forEach(p=>{const i=invoiceOf(p);at(i?i.clientId:'').collected+=num(p.amount);if(i&&invoiceYear(i)&&invoiceYear(i)!==y)otherYears+=num(p.amount);});
+  return {year:y,invs,pays,billedM,collectedM,billedOutside,otherYears,count:invs.length,
+    billed:sumOf(invs,invoiceTotal),collected:sumOf(pays,p=>num(p.amount)),open:sumOf(invs,openBalance),
+    clients:Object.values(cl).sort((a,b)=>b.billed-a.billed||b.collected-a.collected)};
+}
+
+/* ===== invoice numbering: YEAR-CODE-SEQ, one sequence per client per year ===== */
+function parseInvNumber(n){const m=/^(20\d\d)-([A-Za-z0-9]+)-(\d+)/.exec((n||'').trim());return m?{year:+m[1],code:m[2].toUpperCase(),seq:+m[3]}:null;}
+function clientCode(clientId,name){
+  const last=(store.invoices||[]).filter(i=>clientId&&i.clientId===clientId&&parseInvNumber(i.number)).sort(byIssueDesc)[0];
+  if(last)return parseInvNumber(last.number).code;
+  const words=String(name||'').toUpperCase().replace(/[^A-Z0-9 ]/g,' ').split(/\s+/).filter(Boolean);
+  if(!words.length)return '';
+  const base=words.length>1?words.map(w=>w[0]).join('').slice(0,4):words[0].slice(0,3);
+  const taken=new Set((store.invoices||[]).map(i=>parseInvNumber(i.number)).filter(Boolean).map(p=>p.code));
+  let code=base,n=2;while(taken.has(code))code=base+(n++);
+  return code;
+}
+function nextInvoiceNumber(clientId,name){
+  const y=activeYear(),code=clientCode(clientId,name);if(!code)return y+'-';
+  const max=(store.invoices||[]).reduce((m,i)=>{const p=parseInvNumber(i.number);return p&&p.year===y&&p.code===code?Math.max(m,p.seq):m;},0);
+  return y+'-'+code+'-'+String(max+1).padStart(3,'0');
+}
+// Keep suggesting a number until the user types their own.
+function suggestNumber(){
+  const inv=editingInvoice;if(!inv.__isNew||inv._numTouched)return;
+  inv.number=inv._addingClient?nextInvoiceNumber('',inv._newClient.name):nextInvoiceNumber(inv.clientId,inv.clientId?clientName(inv.clientId):'');
+  const el=$('#invNumber');if(el)el.value=inv.number;
+}
+
 /* ===== DB <-> app mappers ===== */
-function defaultSettings(){return {business:{name:'The Casey Group',email:'',phone:'',website:'',addressLines:[],tagline:'',logo:''},currency:'USD',invoicePrefix:'2026-',nextNumber:1,defaultTaxRate:0,paymentTermsDays:30,notesDefault:'',homeState:''};}
+function defaultSettings(){return {business:{name:'The Casey Group',email:'',phone:'',website:'',addressLines:[],tagline:'',logo:''},currency:'USD',defaultTaxRate:0,paymentTermsDays:30,notesDefault:'',homeState:''};}
 function fromDBClient(r){return {id:r.id,name:r.name||'',contactName:r.contact_name||'',email:r.email||'',addressLines:r.address_lines||[]};}
 function toDBClient(o){return {id:o.id,name:o.name,contact_name:o.contactName||'',email:o.email||'',address_lines:o.addressLines||[]};}
 function fromDBInvoice(r){return {id:r.id,number:r.number||'',clientId:r.client_id||'',issueDate:r.issue_date||'',dueDate:r.due_date||'',status:r.status||'draft',lineItems:r.line_items||[],taxRate:Number(r.tax_rate)||0,discount:Number(r.discount)||0,notes:r.notes||''};}
@@ -291,7 +360,7 @@ async function signOut(){await sb.auth.signOut();location.reload();}
 
 /* ===== render shell ===== */
 function render(){
-  const titles={dashboard:['Dashboard','Collections, outstanding balances, and recent activity'],invoices:['Invoices','Create, edit, send, and download invoices'],clients:['Clients','Saved client details, auto-filled on every invoice'],payments:['Payments','Every payment recorded across all invoices'],states:['States','Where you were, day by day, for state tax day-counts'],settings:['Settings','Business details, logo, import, and export']};
+  const titles={dashboard:['Dashboard '+activeYear(),'Collections, outstanding balances, and recent activity'],invoices:['Invoices '+activeYear(),'Create, edit, send, and download invoices'],clients:['Clients','Saved client details, auto-filled on every invoice'],payments:['Payments','Payments received in '+activeYear()],archive:['Past years','Closed years: summaries, invoices, payments, and reports'],states:['States','Where you were, day by day, for state tax day-counts'],settings:['Settings','Business details, logo, import, and export']};
   const [title,sub]=titles[view];
   $('#app').innerHTML=`
   <aside class="sidebar">
@@ -302,6 +371,7 @@ function render(){
       ${tabBtn('clients','Clients',svgUsers())}
       ${tabBtn('payments','Payments',svgCash())}
       ${tabBtn('states','States',svgPin())}
+      ${tabBtn('archive','Past years',svgArchive())}
       ${tabBtn('settings','Settings',svgGear())}
     </nav>
     <div class="foot">${escapeHtml(store.settings.business.name||'The Casey Group')}<br/>${escapeHtml(store.settings.business.email||'')}<br/><span style="color:var(--accent-2)">Synced to Supabase</span></div>
@@ -327,60 +397,65 @@ function tabBtn(id,label,ic){return `<button class="${view===id?'active':''}" on
 function go(v){view=v;render();window.scrollTo(0,0);closeMenu();}
 function toggleMenu(){document.querySelector('.sidebar')?.classList.toggle('open');document.querySelector('.backdrop')?.classList.toggle('open');}
 function closeMenu(){document.querySelector('.sidebar')?.classList.remove('open');document.querySelector('.backdrop')?.classList.remove('open');}
-function renderView(){return ({dashboard:renderDashboard,invoices:renderInvoices,clients:renderClients,payments:renderPayments,states:renderStates,settings:renderSettings}[view])();}
+function renderView(){return ({dashboard:renderDashboard,invoices:renderInvoices,clients:renderClients,payments:renderPayments,archive:renderArchive,states:renderStates,settings:renderSettings}[view])();}
 function emptyState(t,m,a){return `<div class="panel"><div class="empty"><h3>${t}</h3><p style="margin-bottom:18px">${m}</p><div class="inline" style="justify-content:center">${a}</div></div></div>`;}
 
 /* ===== dashboard ===== */
+const MONTHS=['January','February','March','April','May','June','July','August','September','October','November','December'];
+function monthChart(months){
+  const maxM=Math.max(1,...months);
+  return `<div class="chart">${months.map((v,i)=>`<div class="bar-wrap" title="${MONTHS[i]}: ${fmtMoney(v)}"><div class="bv">${v?(v>=1000?'$'+Math.round(v/1000)+'k':'$'+Math.round(v)):''}</div><div class="bar" style="height:${Math.round(v/maxM*100)}%"></div><div class="bl">${MONTHS[i][0]}</div></div>`).join('')}</div>`;
+}
 function renderDashboard(){
-  const invs=store.invoices||[];const yr=new Date().getFullYear();
-  let collectedYTD=0,outstanding=0,overdue=0,overdueCount=0;
-  (store.payments||[]).forEach(p=>{if((p.date||'').slice(0,4)==String(yr))collectedYTD+=num(p.amount);});
-  invs.forEach(inv=>{const bal=invoiceBalance(inv),st=invoiceState(inv);if(st!=='draft')outstanding+=Math.max(0,bal);if(st==='overdue'){overdue+=Math.max(0,bal);overdueCount++;}});
-  const allTime=(store.payments||[]).reduce((s,p)=>s+num(p.amount),0);
+  const invs=store.invoices||[],yr=activeYear();
   if(!invs.length&&!(store.payments||[]).length)return emptyState('No data yet','Import your Excel file in Settings, add a client, or create your first invoice.',`<button class="btn" onclick="go('settings')">Import Excel</button> <button class="btn ghost" onclick="openInvoice()">New invoice</button>`);
-  const months=Array.from({length:12},()=>0);
-  (store.payments||[]).forEach(p=>{const d=p.date||'';if(d.slice(0,4)==String(yr)){const m=parseInt(d.slice(5,7))-1;if(m>=0&&m<12)months[m]+=num(p.amount);}});
-  const maxM=Math.max(1,...months);const ml=['J','F','M','A','M','J','J','A','S','O','N','D'];
-  const chart=months.map((v,i)=>`<div class="bar-wrap" title="${ml[i]}: ${fmtMoney(v)}"><div class="bv">${v?(v>=1000?'$'+Math.round(v/1000)+'k':'$'+Math.round(v)):''}</div><div class="bar" style="height:${Math.round(v/maxM*100)}%"></div><div class="bl">${ml[i]}</div></div>`).join('');
-  const byC={};(store.payments||[]).forEach(p=>{const inv=invs.find(i=>i.id===p.invoiceId);if(!inv)return;byC[inv.clientId]=(byC[inv.clientId]||0)+num(p.amount);});
-  const top=Object.entries(byC).sort((a,b)=>b[1]-a[1]).slice(0,5);
-  const recent=[];(store.payments||[]).forEach(p=>{const inv=invs.find(i=>i.id===p.invoiceId);recent.push({date:p.date,label:`Payment ${fmtMoney(p.amount)} · ${inv?escapeHtml(inv.number):'?'}`});});
-  invs.forEach(inv=>recent.push({date:inv.issueDate,label:`Invoice ${escapeHtml(inv.number)} · ${escapeHtml(clientName(inv.clientId))}`}));
+  const s=yearStats(yr),prev=pastYears()[0];
+  // Money owed is owed regardless of year, so these two cover every invoice.
+  const outstanding=sumOf(invs,openBalance),late=invs.filter(i=>invoiceState(i)==='overdue'),overdue=sumOf(late,openBalance);
+  const carried=sumOf(invs.filter(i=>(invoiceYear(i)||yr)<yr),openBalance);
+  const top=s.clients.filter(c=>c.billed>0).slice(0,5);
+  const recent=[];
+  s.pays.forEach(p=>{const inv=invoiceOf(p);recent.push({date:p.date,label:`Payment ${fmtMoney(p.amount)} · ${inv?escapeHtml(inv.number):'?'}`});});
+  invoicesIn(yr).forEach(inv=>recent.push({date:inv.issueDate,label:`Invoice ${escapeHtml(inv.number)} · ${escapeHtml(clientName(inv.clientId))}`}));
   recent.sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-  const rr=recent.slice(0,8).map(r=>`<tr><td style="white-space:nowrap;color:var(--slate)">${fmtDate(r.date)}</td><td>${r.label}</td></tr>`).join('')||`<tr><td colspan="2" class="help">No activity yet.</td></tr>`;
+  const rr=recent.slice(0,8).map(r=>`<tr><td style="white-space:nowrap;color:var(--slate)">${fmtDate(r.date)}</td><td>${r.label}</td></tr>`).join('')||`<tr><td colspan="2" class="help">No ${yr} activity yet.</td></tr>`;
   return `
   <div class="kpis">
-    <div class="kpi"><div class="lbl">Collected ${yr}</div><div class="val green">${fmtMoney(collectedYTD)}</div><div class="meta">${fmtMoney(allTime)} all-time</div></div>
-    <div class="kpi"><div class="lbl">Outstanding</div><div class="val blue">${fmtMoney(outstanding)}</div><div class="meta">across open invoices</div></div>
-    <div class="kpi"><div class="lbl">Overdue</div><div class="val ${overdue>0?'red':''}">${fmtMoney(overdue)}</div><div class="meta">${overdueCount} past due</div></div>
-    <div class="kpi"><div class="lbl">Invoices</div><div class="val">${invs.length}</div><div class="meta">${(store.clients||[]).length} clients</div></div>
+    <div class="kpi"><div class="lbl">Collected ${yr}</div><div class="val green">${fmtMoney(s.collected)}</div><div class="meta">${prev?`${prev}: ${fmtMoney(yearStats(prev).collected)}`:'by date received'}</div></div>
+    <div class="kpi"><div class="lbl">Outstanding</div><div class="val blue">${fmtMoney(outstanding)}</div><div class="meta">${carried>0.005?`includes ${fmtMoney(carried)} from earlier years`:'across open invoices'}</div></div>
+    <div class="kpi"><div class="lbl">Overdue</div><div class="val ${overdue>0?'red':''}">${fmtMoney(overdue)}</div><div class="meta">${late.length} past due</div></div>
+    <div class="kpi"><div class="lbl">Billed ${yr}</div><div class="val">${fmtMoney(s.billed)}</div><div class="meta">${s.count} invoice${s.count===1?'':'s'}</div></div>
   </div>
   <div class="grid2">
-    <div class="panel"><div class="panel-h"><h3>Collected by month · ${yr}</h3></div><div class="panel-b"><div class="chart">${chart}</div></div></div>
-    <div class="panel"><div class="panel-h"><h3>Top clients</h3><span class="eyebrow">by collected</span></div><div class="panel-b">${top.length?top.map(([cid,amt])=>`<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #f0ece2"><span>${escapeHtml(clientName(cid))}</span><b style="font-variant-numeric:tabular-nums">${fmtMoney(amt)}</b></div>`).join(''):'<div class="help">No payments recorded yet.</div>'}</div></div>
+    <div class="panel"><div class="panel-h"><h3>Collected by month · ${yr}</h3></div><div class="panel-b">${monthChart(s.collectedM)}</div></div>
+    <div class="panel"><div class="panel-h"><h3>Top clients · ${yr}</h3><span class="eyebrow">by billed</span></div><div class="panel-b">${top.length?top.map(c=>`<div style="display:flex;justify-content:space-between;padding:9px 0;border-bottom:1px solid #f0ece2"><span>${escapeHtml(c.name)}</span><b style="font-variant-numeric:tabular-nums">${fmtMoney(c.billed)}</b></div>`).join(''):`<div class="help">Nothing billed for ${yr} yet.</div>`}</div></div>
   </div>
-  <div class="panel"><div class="panel-h"><h3>Recent activity</h3></div><div class="panel-b" style="padding:0"><table class="tbl"><tbody>${rr}</tbody></table></div></div>`;
+  <div class="panel"><div class="panel-h"><h3>Recent activity · ${yr}</h3></div><div class="panel-b" style="padding:0"><table class="tbl"><tbody>${rr}</tbody></table></div></div>`;
 }
 
 /* ===== invoices ===== */
-let invFilter={q:'',status:'all',year:'all'};
+let invFilter={q:'',status:'all'};
+function invoiceTable(rows,id=''){return `<div class="panel-b tbl-wrap" style="padding:0"${id?` id="${id}"`:''}><table class="tbl"><thead><tr><th>Invoice #</th><th>Client</th><th>Issued</th><th>Due</th><th>Status</th><th class="num">Total</th><th class="num">Balance</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;}
 function renderInvoices(){
-  const invs=store.invoices||[];
+  const invs=store.invoices||[],yr=activeYear();
   if(!invs.length)return emptyState('No invoices yet','Create one, or import your Excel data from Settings.',`<button class="btn" onclick="openInvoice()">+ New invoice</button> <button class="btn ghost" onclick="go('settings')">Import Excel</button>`);
-  const years=Array.from(new Set(invs.map(i=>(i.issueDate||'').slice(0,4)).filter(Boolean))).sort().reverse();
+  const carried=invs.filter(i=>(invoiceYear(i)||yr)<yr&&(!isBilled(i)||openBalance(i)>0.005)).sort(byIssueDesc);
   return `
+  ${carried.length?`<div class="panel"><div class="panel-h"><h3>Still open from earlier years</h3><span class="eyebrow">${fmtMoney(sumOf(carried,openBalance))} owed</span></div>${invoiceTable(invoiceRowsHtml(carried))}</div>`:''}
   <div class="toolbar">
-    <div class="grow"><input placeholder="Search invoice # or client…" value="${escapeHtml(invFilter.q)}" oninput="invFilter.q=this.value;refreshInvoiceTable()" /></div>
+    <div class="grow"><input placeholder="Search ${yr} invoice # or client…" value="${escapeHtml(invFilter.q)}" oninput="invFilter.q=this.value;refreshInvoiceTable()" /></div>
     <div class="seg">${['all','draft','sent','partial','overdue','paid'].map(s=>`<button class="${invFilter.status===s?'active':''}" onclick="invFilter.status='${s}';render()">${s[0].toUpperCase()+s.slice(1)}</button>`).join('')}</div>
-    <select style="width:auto" onchange="invFilter.year=this.value;render()"><option value="all"${invFilter.year==='all'?' selected':''}>All years</option>${years.map(y=>`<option value="${y}"${invFilter.year===y?' selected':''}>${y}</option>`).join('')}</select>
   </div>
-  <div class="panel"><div class="panel-b" style="padding:0" id="invTableWrap"><table class="tbl"><thead><tr><th>Invoice #</th><th>Client</th><th>Issued</th><th>Due</th><th>Status</th><th class="num">Total</th><th class="num">Balance</th><th></th></tr></thead><tbody>${invoiceRows()}</tbody></table></div></div>`;
+  <div class="panel">${invoiceTable(invoiceRows(),'invTableWrap')}</div>
+  ${pastYears().length?`<p class="help">Earlier invoices are in <a href="#" style="color:var(--blue);font-weight:600" onclick="event.preventDefault();go('archive')">Past years</a>.</p>`:''}`;
 }
 function invoiceRows(){
-  let rows=(store.invoices||[]).slice().sort((a,b)=>(b.issueDate||'').localeCompare(a.issueDate||'')||(b.number||'').localeCompare(a.number||''));
+  let rows=invoicesIn(activeYear());
   if(invFilter.status!=='all')rows=rows.filter(i=>invoiceState(i)===invFilter.status);
-  if(invFilter.year!=='all')rows=rows.filter(i=>(i.issueDate||'').slice(0,4)===invFilter.year);
   if(invFilter.q){const q=invFilter.q.toLowerCase();rows=rows.filter(i=>(i.number||'').toLowerCase().includes(q)||clientName(i.clientId).toLowerCase().includes(q));}
+  return invoiceRowsHtml(rows);
+}
+function invoiceRowsHtml(rows){
   return rows.map(inv=>{const st=invoiceState(inv);return `<tr class="row-click" onclick="openInvoice('${inv.id}')"><td><b>${escapeHtml(inv.number)}</b></td><td>${escapeHtml(clientName(inv.clientId))}</td><td style="white-space:nowrap;color:var(--slate)">${fmtDate(inv.issueDate)}</td><td style="white-space:nowrap;color:var(--slate)">${fmtDate(inv.dueDate)}</td><td><span class="pill ${st}">${st}</span></td><td class="num">${fmtMoney(invoiceTotal(inv))}</td><td class="num" style="color:${invoiceBalance(inv)>0.005?'var(--red)':'var(--green)'}">${fmtMoney(invoiceBalance(inv))}</td><td style="text-align:right"><button class="btn ghost sm" title="Download PDF" onclick="event.stopPropagation();downloadPdf('${inv.id}')">↓ PDF</button></td></tr>`;}).join('')||`<tr><td colspan="8" class="help" style="padding:24px">No invoices match these filters.</td></tr>`;
 }
 function refreshInvoiceTable(){const w=$('#invTableWrap tbody');if(w)w.innerHTML=invoiceRows();}
@@ -389,7 +464,7 @@ function refreshInvoiceTable(){const w=$('#invTableWrap tbody');if(w)w.innerHTML
 function addDays(iso,days){const d=new Date(iso+'T00:00:00');d.setDate(d.getDate()+num(days));return d.toISOString().slice(0,10);}
 function openInvoice(id){
   if(id){editingInvoice=JSON.parse(JSON.stringify(store.invoices.find(i=>i.id===id)));}
-  else{editingInvoice={id:uid(),number:(store.settings.invoicePrefix||'')+(store.settings.nextNumber||1),clientId:'',issueDate:todayISO(),dueDate:addDays(todayISO(),store.settings.paymentTermsDays||30),status:'sent',lineItems:[{title:'Professional Fee',detail:'',quantity:1,rate:0}],taxRate:num(store.settings.defaultTaxRate),discount:0,notes:store.settings.notesDefault||'',__isNew:true};}
+  else{editingInvoice={id:uid(),number:nextInvoiceNumber('',''),clientId:'',issueDate:todayISO(),dueDate:addDays(todayISO(),store.settings.paymentTermsDays||30),status:'sent',lineItems:[{title:'Professional Fee',detail:'',quantity:1,rate:0}],taxRate:num(store.settings.defaultTaxRate),discount:0,notes:store.settings.notesDefault||'',__isNew:true};}
   editingInvoice._newClient=editingInvoice._newClient||{name:'',contactName:'',email:''};
   renderInvoiceModal();
 }
@@ -400,7 +475,7 @@ function renderInvoiceModal(){
   const nc=inv._newClient;
   const clientArea=inv._addingClient?`
     <div class="form-grid full" style="margin-top:6px;grid-column:1/-1">
-      <label class="fld"><span>Client / company name *</span><input value="${escapeHtml(nc.name)}" oninput="editingInvoice._newClient.name=this.value" placeholder="e.g. RenUSA" /></label>
+      <label class="fld"><span>Client / company name *</span><input value="${escapeHtml(nc.name)}" oninput="editingInvoice._newClient.name=this.value;suggestNumber()" placeholder="e.g. RenUSA" /></label>
       <label class="fld"><span>Contact name</span><input value="${escapeHtml(nc.contactName)}" oninput="editingInvoice._newClient.contactName=this.value" placeholder="e.g. Ben Kelahan" /></label>
       <label class="fld full"><span>Email</span><input value="${escapeHtml(nc.email)}" oninput="editingInvoice._newClient.email=this.value" placeholder="e.g. ben@renusa.org" /></label>
     </div>`
@@ -420,7 +495,7 @@ function renderInvoiceModal(){
   ov.innerHTML=`<div class="modal"><div class="modal-h"><h2>${existing?'Edit invoice '+escapeHtml(inv.number):'New invoice'}</h2><button class="x" onclick="closeModal()">×</button></div>
     <div class="modal-b">
       <div class="form-grid">
-        <label class="fld"><span>Invoice number</span><input value="${escapeHtml(inv.number)}" oninput="editingInvoice.number=this.value" placeholder="e.g. 2026-REN-003" /></label>
+        <label class="fld"><span>Invoice number</span><input id="invNumber" value="${escapeHtml(inv.number)}" oninput="editingInvoice.number=this.value;editingInvoice._numTouched=true" placeholder="e.g. ${activeYear()}-REN-003" /></label>
         <label class="fld"><span>Status</span><select onchange="editingInvoice.status=this.value"><option value="draft"${inv.status==='draft'?' selected':''}>Draft</option><option value="sent"${inv.status==='sent'?' selected':''}>Sent</option></select></label>
         <label class="fld"><span>Client</span><select onchange="invClientSelect(this.value)"><option value=""${!inv.clientId&&!inv._addingClient?' selected':''}>— Select client —</option>${clientOpts}<option value="__new"${inv._addingClient?' selected':''}>+ Add new client…</option></select></label>
         <div></div>
@@ -451,7 +526,7 @@ function renderTotals(){const inv=editingInvoice,sub=invoiceSubtotal(inv),disc=n
 function liEdit(i,k,v){editingInvoice.lineItems[i][k]=v;if(k==='quantity'||k==='rate'){const a=$('#amt'+i);if(a)a.textContent=fmtMoney(lineTotal(editingInvoice.lineItems[i]));renderTotals();}}
 function liAdd(){editingInvoice.lineItems.push({title:'',detail:'',quantity:1,rate:0});renderInvoiceModal();}
 function liDel(i){editingInvoice.lineItems.splice(i,1);if(!editingInvoice.lineItems.length)editingInvoice.lineItems.push({title:'',detail:'',quantity:1,rate:0});renderInvoiceModal();}
-function invClientSelect(val){if(val==='__new'){editingInvoice.clientId='';editingInvoice._addingClient=true;}else{editingInvoice.clientId=val;editingInvoice._addingClient=false;}renderInvoiceModal();}
+function invClientSelect(val){if(val==='__new'){editingInvoice.clientId='';editingInvoice._addingClient=true;}else{editingInvoice.clientId=val;editingInvoice._addingClient=false;}suggestNumber();renderInvoiceModal();}
 
 async function saveInvoice(){
   const inv=editingInvoice;
@@ -467,19 +542,14 @@ async function saveInvoice(){
     inv.clientId=c.id;
   }
   if(!inv.clientId){toast('Pick or add a client first','warn');return;}
-  if(!inv.number||!inv.number.trim()){toast('Invoice number required','warn');return;}
-  const wasNew=inv.__isNew;delete inv.__isNew;delete inv._addingClient;delete inv._newClient;
+  if(!inv.number||!inv.number.trim()||/^20\d\d-?$/.test(inv.number.trim())){toast('Invoice number required','warn');return;}
+  if(store.invoices.some(i=>i.id!==inv.id&&i.number.trim().toLowerCase()===inv.number.trim().toLowerCase())){toast('Invoice number '+inv.number.trim()+' is already used','warn');return;}
+  inv.number=inv.number.trim();
+  const wasNew=inv.__isNew;delete inv.__isNew;delete inv._numTouched;delete inv._addingClient;delete inv._newClient;
   // numeric coerce
   inv.taxRate=num(inv.taxRate);inv.discount=num(inv.discount);
   try{await dbUpsertInvoice(inv);}catch(e){toast('Save failed: '+e.message,'err');return;}
   const idx=store.invoices.findIndex(i=>i.id===inv.id);if(idx>=0)store.invoices[idx]=inv;else store.invoices.push(inv);
-  if(wasNew){
-    const pfx=store.settings.invoicePrefix||'';
-    if(inv.number.startsWith(pfx)){
-      const n=parseInt(inv.number.slice(pfx.length));
-      if(!isNaN(n)&&n>=store.settings.nextNumber){store.settings.nextNumber=n+1;persistSettings();}
-    }
-  }
   closeModal();render();toast(wasNew?'Invoice created':'Invoice saved');
 }
 async function deleteInvoice(id){
@@ -497,10 +567,11 @@ function backdropClose(ov,close){let downOnBackdrop=false;ov.addEventListener('m
 
 /* ===== clients ===== */
 function renderClients(){
+  const yr=activeYear();
   const cs=(store.clients||[]).slice().sort((a,b)=>a.name.localeCompare(b.name));
   if(!cs.length)return emptyState('No clients yet','Add a client once and it auto-fills on every invoice.',`<button class="btn" onclick="openClient()">+ New client</button>`);
-  const body=cs.map(c=>{const inv=(store.invoices||[]).filter(i=>i.clientId===c.id);const billed=inv.reduce((s,i)=>s+invoiceTotal(i),0);return `<tr class="row-click" onclick="openClient('${c.id}')"><td><b>${escapeHtml(c.name)}</b></td><td>${escapeHtml(c.contactName||'')}</td><td>${escapeHtml(c.email||'')}</td><td class="num">${inv.length}</td><td class="num">${fmtMoney(billed)}</td></tr>`;}).join('');
-  return `<div class="panel"><div class="panel-b" style="padding:0"><table class="tbl"><thead><tr><th>Client / company</th><th>Contact</th><th>Email</th><th class="num">Invoices</th><th class="num">Billed</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+  const body=cs.map(c=>{const inv=(store.invoices||[]).filter(i=>i.clientId===c.id);const billed=list=>sumOf(list.filter(isBilled),invoiceTotal);return `<tr class="row-click" onclick="openClient('${c.id}')"><td><b>${escapeHtml(c.name)}</b></td><td>${escapeHtml(c.contactName||'')}</td><td>${escapeHtml(c.email||'')}</td><td class="num">${fmtMoney(billed(inv.filter(i=>(invoiceYear(i)||yr)===yr)))}</td><td class="num">${fmtMoney(billed(inv))}</td></tr>`;}).join('');
+  return `<div class="panel"><div class="panel-b" style="padding:0"><table class="tbl"><thead><tr><th>Client / company</th><th>Contact</th><th>Email</th><th class="num">Billed ${yr}</th><th class="num">Billed all-time</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
 }
 function openClient(id){editingClient=id?JSON.parse(JSON.stringify(clientById(id))):{id:uid(),name:'',contactName:'',email:'',addressLines:[],__isNew:true};renderClientModal();}
 function renderClientModal(){
@@ -535,18 +606,23 @@ async function deleteClient(id){
 }
 
 /* ===== payments ===== */
-let payFilter={q:'',year:'all'};
+let payFilter={q:''};
+function paymentTable(pays,empty){
+  const body=pays.map(p=>{const inv=invoiceOf(p);return `<tr><td style="white-space:nowrap;color:var(--slate)">${fmtDate(p.date)}</td><td>${inv?`<b class="row-click" onclick="openInvoice('${inv.id}')" style="color:var(--blue)">${escapeHtml(inv.number)}</b>`:'<span class="help">(deleted)</span>'}</td><td>${inv?escapeHtml(clientName(inv.clientId)):'—'}</td><td>${escapeHtml(p.method||'')}</td><td class="help">${escapeHtml(p.note||'')}</td><td class="num"><b>${fmtMoney(p.amount)}</b></td><td><button class="del" style="color:var(--red);font-size:17px" onclick="delPayment('${p.id}')">×</button></td></tr>`;}).join('')||`<tr><td colspan="7" class="help" style="padding:24px">${empty}</td></tr>`;
+  return `<div class="panel"><div class="panel-b tbl-wrap" style="padding:0"><table class="tbl"><thead><tr><th>Date</th><th>Invoice</th><th>Client</th><th>Method</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+}
+function payRows(){
+  const q=payFilter.q.toLowerCase(),pays=paymentsIn(activeYear());if(!q)return pays;
+  return pays.filter(p=>{const inv=invoiceOf(p);return (inv&&(inv.number.toLowerCase().includes(q)||clientName(inv.clientId).toLowerCase().includes(q)))||(p.method||'').toLowerCase().includes(q);});
+}
+function payTableHtml(){return paymentTable(payRows(),payFilter.q?'No payments match.':`No payments received in ${activeYear()} yet.`);}
 function renderPayments(){
-  const pays=(store.payments||[]).slice().sort((a,b)=>(b.date||'').localeCompare(a.date||''));
-  if(!pays.length)return emptyState('No payments yet','Record a payment against an invoice to start tracking collections.',`<button class="btn" onclick="openPaymentPicker()">+ Record payment</button>`);
-  const years=Array.from(new Set(pays.map(p=>(p.date||'').slice(0,4)).filter(Boolean))).sort().reverse();
-  let rows=pays;if(payFilter.year!=='all')rows=rows.filter(p=>(p.date||'').slice(0,4)===payFilter.year);
-  if(payFilter.q){const q=payFilter.q.toLowerCase();rows=rows.filter(p=>{const inv=store.invoices.find(i=>i.id===p.invoiceId);return (inv&&(inv.number.toLowerCase().includes(q)||clientName(inv.clientId).toLowerCase().includes(q)))||(p.method||'').toLowerCase().includes(q);});}
-  const yr=new Date().getFullYear();const ytd=pays.filter(p=>(p.date||'').slice(0,4)==String(yr)).reduce((s,p)=>s+num(p.amount),0);const all=pays.reduce((s,p)=>s+num(p.amount),0);
-  const body=rows.map(p=>{const inv=store.invoices.find(i=>i.id===p.invoiceId);return `<tr><td style="white-space:nowrap;color:var(--slate)">${fmtDate(p.date)}</td><td>${inv?`<b class="row-click" onclick="openInvoice('${inv.id}')" style="color:var(--blue)">${escapeHtml(inv.number)}</b>`:'<span class="help">(deleted)</span>'}</td><td>${inv?escapeHtml(clientName(inv.clientId)):'—'}</td><td>${escapeHtml(p.method||'')}</td><td class="help">${escapeHtml(p.note||'')}</td><td class="num"><b>${fmtMoney(p.amount)}</b></td><td><button class="del" style="color:var(--red);font-size:17px" onclick="delPayment('${p.id}')">×</button></td></tr>`;}).join('')||`<tr><td colspan="7" class="help" style="padding:24px">No payments match.</td></tr>`;
-  return `<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><div class="lbl">Collected ${yr}</div><div class="val green">${fmtMoney(ytd)}</div></div><div class="kpi"><div class="lbl">All-time collected</div><div class="val blue">${fmtMoney(all)}</div></div><div class="kpi"><div class="lbl">Payments logged</div><div class="val">${pays.length}</div></div></div>
-  <div class="toolbar"><div class="grow"><input placeholder="Search invoice, client, method…" value="${escapeHtml(payFilter.q)}" oninput="payFilter.q=this.value;render()" /></div><select style="width:auto" onchange="payFilter.year=this.value;render()"><option value="all"${payFilter.year==='all'?' selected':''}>All years</option>${years.map(y=>`<option value="${y}"${payFilter.year===y?' selected':''}>${y}</option>`).join('')}</select></div>
-  <div class="panel"><div class="panel-b" style="padding:0"><table class="tbl"><thead><tr><th>Date</th><th>Invoice</th><th>Client</th><th>Method</th><th>Note</th><th class="num">Amount</th><th></th></tr></thead><tbody>${body}</tbody></table></div></div>`;
+  if(!(store.payments||[]).length)return emptyState('No payments yet','Record a payment against an invoice to start tracking collections.',`<button class="btn" onclick="openPaymentPicker()">+ Record payment</button>`);
+  const yr=activeYear(),pays=paymentsIn(yr);
+  return `<div class="kpis" style="grid-template-columns:repeat(3,1fr)"><div class="kpi"><div class="lbl">Collected ${yr}</div><div class="val green">${fmtMoney(sumOf(pays,p=>num(p.amount)))}</div></div><div class="kpi"><div class="lbl">All-time collected</div><div class="val blue">${fmtMoney(sumOf(store.payments,p=>num(p.amount)))}</div></div><div class="kpi"><div class="lbl">Payments ${yr}</div><div class="val">${pays.length}</div></div></div>
+  <div class="toolbar"><div class="grow"><input placeholder="Search ${yr} invoice, client, method…" value="${escapeHtml(payFilter.q)}" oninput="payFilter.q=this.value;$('#payTableWrap').innerHTML=payTableHtml()" /></div></div>
+  <div id="payTableWrap">${payTableHtml()}</div>
+  <p class="help">Payments are filed by the date received, so money that arrives before January 1 counts toward the earlier year even when it pays a ${yr} invoice.${pastYears().length?` Earlier payments are in <a href="#" style="color:var(--blue);font-weight:600" onclick="event.preventDefault();go('archive')">Past years</a>.`:''}</p>`;
 }
 function openPaymentPicker(){const open=(store.invoices||[]).filter(i=>invoiceBalance(i)>0.005).sort((a,b)=>(b.issueDate||'').localeCompare(a.issueDate||''));if(!open.length){toast('No invoices with an open balance','warn');return;}const opts=open.map(i=>`<option value="${i.id}">${escapeHtml(i.number)} · ${escapeHtml(clientName(i.clientId))} · bal ${fmtMoney(invoiceBalance(i))}</option>`).join('');const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay';backdropClose(ov,closeModal);ov.innerHTML=`<div class="modal" style="max-width:480px"><div class="modal-h"><h2>Record payment</h2><button class="x" onclick="closeModal()">×</button></div><div class="modal-b"><label class="fld"><span>Apply to invoice</span><select id="ppSel">${opts}</select></label></div><div class="modal-f"><span></span><div class="inline"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="openPaymentForm($('#ppSel').value)">Continue</button></div></div></div>`;closeModal();document.body.appendChild(ov);}
 function openPaymentForm(invoiceId){const inv=store.invoices.find(i=>i.id===invoiceId);if(!inv){toast('Invoice not found','err');return;}const bal=invoiceBalance(inv);const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay2';ov.style.zIndex=110;backdropClose(ov,()=>ov.remove());ov.innerHTML=`<div class="modal" style="max-width:480px"><div class="modal-h"><h2>Payment · ${escapeHtml(inv.number)}</h2><button class="x" onclick="this.closest('.overlay').remove()">×</button></div><div class="modal-b"><p class="help" style="margin-bottom:14px">${escapeHtml(clientName(inv.clientId))} · Balance ${fmtMoney(bal)}</p><div class="form-grid"><label class="fld"><span>Date</span><input type="date" id="pfDate" value="${todayISO()}" /></label><label class="fld"><span>Amount</span><input type="number" step="0.01" id="pfAmt" value="${bal>0?bal.toFixed(2):''}" /></label><label class="fld"><span>Method</span><select id="pfMethod"><option>Check</option><option>ACH / transfer</option><option>Credit card</option><option>Cash</option><option>Wire</option><option>Other</option></select></label><label class="fld"><span>Note (optional)</span><input id="pfNote" placeholder="e.g. check #1043" /></label></div></div><div class="modal-f"><span></span><div class="inline"><button class="btn ghost" onclick="this.closest('.overlay').remove()">Cancel</button><button class="btn" onclick="savePayment('${inv.id}')">Save payment</button></div></div></div>`;document.body.appendChild(ov);}
@@ -558,7 +634,7 @@ async function savePayment(invoiceId){
   store.payments.push(p);
   const o2=$('#modalOverlay2');if(o2)o2.remove();
   if($('#modalOverlay')&&editingInvoice)renderInvoiceModal();
-  render();toast('Payment recorded');
+  render();toast('Payment recorded'+(payYear(p)<activeYear()?` under ${payYear(p)} (by date received)`:''));
 }
 async function delPayment(id){
   if(!confirm('Delete this payment?'))return;
@@ -566,6 +642,144 @@ async function delPayment(id){
   store.payments=store.payments.filter(p=>p.id!==id);
   if($('#modalOverlay')&&editingInvoice)renderInvoiceModal();
   render();toast('Payment deleted');
+}
+
+/* ===== past years ===== */
+let archYear=null,archTab='summary';
+function renderArchive(){
+  const years=pastYears();
+  if(!years.length)return emptyState('No past years yet','A year moves here once the next one starts.','');
+  if(!years.includes(archYear))archYear=years[0];
+  const y=archYear,tabs=[['summary','Summary'],['invoices','Invoices'],['payments','Payments'],['compare',`${y} vs ${y+1}`]];
+  const body={summary:()=>archSummary(y),invoices:()=>`<div class="panel">${invoiceTable(invoiceRowsHtml(invoicesIn(y)))}</div>`,payments:()=>paymentTable(paymentsIn(y),'No payments received in '+y+'.'),compare:()=>compareHtml(y)}[archTab]();
+  return `<div class="toolbar">
+    ${years.length>1?`<div class="seg">${years.map(v=>`<button class="${v===y?'active':''}" onclick="archYear=${v};render()">${v}</button>`).join('')}</div>`:`<h2 style="font-size:24px;margin-right:6px">${y}</h2>`}
+    <div class="seg">${tabs.map(([k,l])=>`<button class="${archTab===k?'active':''}" onclick="archTab='${k}';render()">${l}</button>`).join('')}</div>
+  </div>
+  <div class="toolbar" style="margin-bottom:22px">
+    <button class="btn sm" onclick="printYearSummary(${y})">↓ Year-end summary PDF</button>
+    <button class="btn ghost sm" onclick="openStatement(${y})">Client statement</button>
+    <button class="btn ghost sm" onclick="exportYearExcel(${y})">Accountant Excel</button>
+    ${archTab==='compare'?`<button class="btn ghost sm" onclick="printCompare(${y})">↓ Comparison PDF</button>`:''}
+  </div>${body}`;
+}
+function cashNote(s){return s.otherYears>0.005?`Collected includes ${fmtMoney(s.otherYears)} received in ${s.year} for another year's invoices.`:'';}
+function archSummary(y){
+  const s=yearStats(y);
+  const rows=s.clients.map(c=>`<tr><td><b>${escapeHtml(c.name)}</b></td><td class="num">${c.count}</td><td class="num">${fmtMoney(c.billed)}</td><td class="num">${fmtMoney(c.collected)}</td><td class="num">${fmtMoney(c.open)}</td><td class="num">${pctOf(c.billed,s.billed)}</td></tr>`).join('');
+  return `<div class="kpis">
+    <div class="kpi"><div class="lbl">Billed</div><div class="val">${fmtMoney(s.billed)}</div><div class="meta">${s.count} invoices</div></div>
+    <div class="kpi"><div class="lbl">Collected</div><div class="val green">${fmtMoney(s.collected)}</div><div class="meta">${s.pays.length} payments, by date received</div></div>
+    <div class="kpi"><div class="lbl">Still owed</div><div class="val ${s.open>0.005?'red':''}">${fmtMoney(s.open)}</div><div class="meta">on ${y} invoices</div></div>
+    <div class="kpi"><div class="lbl">Monthly average</div><div class="val blue">${fmtMoney(s.collected/12)}</div><div class="meta">collected</div></div>
+  </div>
+  ${cashNote(s)?`<p class="help" style="margin:-8px 0 18px">${cashNote(s)}</p>`:''}
+  <div class="panel"><div class="panel-h"><h3>Collected by month · ${y}</h3></div><div class="panel-b">${monthChart(s.collectedM)}</div></div>
+  <div class="panel"><div class="panel-h"><h3>By client · ${y}</h3></div><div class="panel-b tbl-wrap" style="padding:0"><table class="tbl"><thead><tr><th>Client</th><th class="num">Invoices</th><th class="num">Billed</th><th class="num">Collected</th><th class="num">Owed</th><th class="num">% of billed</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+function pctOf(a,b){return b?(a/b*100).toFixed(1)+'%':'—';}
+
+/* Year over year. While the later year is under way, compare the same stretch of
+   both years so a partial year is never measured against a full one. */
+function compareData(y){
+  const a=yearStats(y),b=yearStats(y+1),today=todayISO(),ty=+today.slice(0,4);
+  const phase=ty<y+1?'before':ty>y+1?'done':'during',md=today.slice(5);
+  const upTo=p=>phase==='done'||(phase==='during'&&(p.date||'').slice(5)<=md);
+  const cash=(s,cid)=>sumOf(s.pays.filter(p=>upTo(p)&&(cid===undefined||(invoiceOf(p)?invoiceOf(p).clientId:'')===cid)),p=>num(p.amount));
+  const curM=+today.slice(5,7)-1;
+  const months=MONTHS.map((m,i)=>({m,a:a.collectedM[i],b:b.collectedM[i],state:phase==='done'||(phase==='during'&&i<curM)?'done':phase==='during'&&i===curM?'partial':'future'}));
+  const ids=Array.from(new Set([...a.clients,...b.clients].map(c=>c.id)));
+  const find=(s,id)=>s.clients.find(c=>c.id===id)||{billed:0,collected:0};
+  const clients=ids.map(id=>({name:clientName(id),aCash:cash(a,id),bCash:cash(b,id),aBilled:find(a,id).billed,bBilled:find(b,id).billed})).sort((p,q)=>q.aBilled-p.aBilled||q.bBilled-p.bBilled);
+  return {a,b,phase,months,clients,aCash:cash(a),bCash:cash(b),through:phase==='during'?fmtDate(today).replace(/, \d+$/,''):''};
+}
+function diffCell(a,b){const d=b-a;return `<span style="color:${d<-0.005?'var(--red)':d>0.005?'var(--green)':'inherit'}">${d>0.005?'+':d<-0.005?'−':''}${fmtMoney(Math.abs(d))}${a?` (${d>=0?'+':'−'}${Math.abs(d/a*100).toFixed(1)}%)`:''}</span>`;}
+function compareTables(y,cls){
+  const d=compareData(y),n=y+1,dash='—';
+  const span=d.phase==='during'?` through ${d.through}`:'';
+  const mrows=d.months.map(r=>`<tr><td>${r.m}${r.state==='partial'?' (so far)':''}</td><td class="num">${fmtMoney(r.a)}</td><td class="num">${r.state==='future'&&!r.b?dash:fmtMoney(r.b)}</td><td class="num">${r.state==='done'?diffCell(r.a,r.b):dash}</td></tr>`).join('');
+  const tot=(l,a,b,c)=>`<tr><td><b>${l}</b></td><td class="num"><b>${fmtMoney(a)}</b></td><td class="num"><b>${b}</b></td><td class="num"><b>${c}</b></td></tr>`;
+  const totals=(d.phase==='during'?tot('Year to date'+span,d.aCash,fmtMoney(d.bCash),diffCell(d.aCash,d.bCash)):'')+tot('Full year',d.a.collected,d.phase==='done'?fmtMoney(d.b.collected):dash,d.phase==='done'?diffCell(d.a.collected,d.b.collected):dash);
+  const crows=d.clients.map(c=>`<tr><td><b>${escapeHtml(c.name)}</b></td><td class="num">${d.phase==='before'?dash:fmtMoney(c.aCash)}</td><td class="num">${d.phase==='before'?dash:fmtMoney(c.bCash)}</td><td class="num">${d.phase==='before'?dash:diffCell(c.aCash,c.bCash)}</td><td class="num">${fmtMoney(c.aBilled)}</td><td class="num">${fmtMoney(c.bBilled)}</td></tr>`).join('');
+  const note=d.phase==='before'?`${n} hasn't started yet. Changes will fill in as ${n} payments arrive.`:d.phase==='during'?`Changes compare the same stretch of each year${span}.`:'';
+  return {note,months:`<table class="${cls}"><thead><tr><th>Collected</th><th class="num">${y}</th><th class="num">${n}</th><th class="num">Change</th></tr></thead><tbody>${mrows}${totals}</tbody></table>`,
+    clients:`<table class="${cls}"><thead><tr><th>Client</th><th class="num">${y} collected</th><th class="num">${n} collected</th><th class="num">Change</th><th class="num">${y} billed, full year</th><th class="num">${n} billed${d.phase==='done'?', full year':' to date'}</th></tr></thead><tbody>${crows}</tbody></table>`};
+}
+function compareHtml(y){
+  const t=compareTables(y,'tbl');
+  return `${t.note?`<p class="help" style="margin-bottom:14px">${t.note}</p>`:''}
+  <div class="panel"><div class="panel-h"><h3>By month</h3></div><div class="panel-b tbl-wrap" style="padding:0">${t.months}</div></div>
+  <div class="panel"><div class="panel-h"><h3>By client</h3></div><div class="panel-b tbl-wrap" style="padding:0">${t.clients}</div></div>`;
+}
+
+/* ===== printed reports ===== */
+function printReport(fileName,title,sub,body){
+  const b=store.settings.business;
+  $('#printArea').innerHTML=`<div class="rpt"><div class="pi-top">${logoBlock()}<div class="pi-title"><h2 style="font-size:28px">${title}</h2><div class="rp-sub">${sub}</div></div></div>
+    <div class="pi-biz" style="margin-bottom:16px"><span class="bn">${escapeHtml(b.name||'')}</span>${b.email?'<br/>'+escapeHtml(b.email):''}</div>${body}
+    <div class="rp-foot">Prepared ${fmtDate(todayISO())}</div></div>`;
+  printNow(fileName);
+}
+function rpBox(pairs){return `<div class="rp-kpis">${pairs.map(([l,v])=>`<div><span>${l}</span><b>${v}</b></div>`).join('')}</div>`;}
+function printYearSummary(y){
+  const s=yearStats(y);
+  const m=MONTHS.map((n,i)=>`<tr><td>${n}</td><td class="num">${fmtMoney(s.billedM[i])}</td><td class="num">${fmtMoney(s.collectedM[i])}</td></tr>`).join('')
+    +(s.billedOutside>0.005?`<tr><td>Issued outside ${y}</td><td class="num">${fmtMoney(s.billedOutside)}</td><td class="num">—</td></tr>`:'')
+    +`<tr class="tot"><td>Total</td><td class="num">${fmtMoney(s.billed)}</td><td class="num">${fmtMoney(s.collected)}</td></tr>`;
+  const c=s.clients.map(c=>`<tr><td>${escapeHtml(c.name)}</td><td class="num">${c.count}</td><td class="num">${fmtMoney(c.billed)}</td><td class="num">${fmtMoney(c.collected)}</td><td class="num">${fmtMoney(c.open)}</td><td class="num">${pctOf(c.billed,s.billed)}</td></tr>`).join('')
+    +`<tr class="tot"><td>Total</td><td class="num">${s.count}</td><td class="num">${fmtMoney(s.billed)}</td><td class="num">${fmtMoney(s.collected)}</td><td class="num">${fmtMoney(s.open)}</td><td class="num"></td></tr>`;
+  printReport(`TCG-${y}-Year-End-Summary`,`${y} Summary`,'Billing and collections',
+    rpBox([['Billed',fmtMoney(s.billed)],['Collected',fmtMoney(s.collected)],['Outstanding',fmtMoney(s.open)],['Invoices',s.count]])
+    +`<h4>By month</h4><table class="pt"><thead><tr><th>Month</th><th class="num">Billed</th><th class="num">Collected</th></tr></thead><tbody>${m}</tbody></table>
+    <h4>By client</h4><table class="pt"><thead><tr><th>Client</th><th class="num">Invoices</th><th class="num">Billed</th><th class="num">Collected</th><th class="num">Outstanding</th><th class="num">% of billed</th></tr></thead><tbody>${c}</tbody></table>
+    <p class="rp-note">Billed follows the year in the invoice number, by issue month. Collected follows the date each payment was received. ${cashNote(s)}</p>`);
+}
+function printCompare(y){const t=compareTables(y,'pt');printReport(`TCG-${y}-vs-${y+1}`,`${y} vs ${y+1}`,'Year over year',`<h4>Collected by month</h4>${t.months}<h4>By client</h4>${t.clients}${t.note?`<p class="rp-note">${t.note}</p>`:''}`);}
+
+function openStatement(y){
+  const years=[activeYear(),...pastYears()];
+  const cs=(store.clients||[]).slice().sort((a,b)=>a.name.localeCompare(b.name));
+  const ov=document.createElement('div');ov.className='overlay';ov.id='modalOverlay';backdropClose(ov,closeModal);
+  ov.innerHTML=`<div class="modal" style="max-width:480px"><div class="modal-h"><h2>Client statement</h2><button class="x" onclick="closeModal()">×</button></div>
+    <div class="modal-b"><div class="form-grid"><label class="fld"><span>Client</span><select id="stClient">${cs.map(c=>`<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('')}</select></label>
+    <label class="fld"><span>Year</span><select id="stYear">${years.map(v=>`<option${v===y?' selected':''}>${v}</option>`).join('')}</select></label></div>
+    <p class="help" style="margin-top:14px">Lists every invoice for that year with the payments applied to it. Drafts are left out.</p></div>
+    <div class="modal-f"><span></span><div class="inline"><button class="btn ghost" onclick="closeModal()">Cancel</button><button class="btn" onclick="printStatement($('#stClient').value,+$('#stYear').value)">↓ Print / Save as PDF</button></div></div></div>`;
+  closeModal();document.body.appendChild(ov);
+}
+function printStatement(cid,y){
+  const c=clientById(cid);if(!c)return;
+  const invs=invoicesIn(y).filter(i=>i.clientId===cid&&isBilled(i)).reverse();
+  if(!invs.length){toast(`No ${y} invoices for ${c.name}`,'warn');return;}
+  const ids=new Set(invs.map(i=>i.id));
+  const pays=(store.payments||[]).filter(p=>ids.has(p.invoiceId)).sort((a,b)=>(a.date||'').localeCompare(b.date||''));
+  const billed=sumOf(invs,invoiceTotal),paid=sumOf(pays,p=>num(p.amount));
+  const ir=invs.map(i=>`<tr><td>${escapeHtml(i.number)}</td><td>${fmtDate(i.issueDate)}</td><td>${fmtDate(i.dueDate)}</td><td class="num">${fmtMoney(invoiceTotal(i))}</td><td class="num">${fmtMoney(invoicePaid(i))}</td><td class="num">${fmtMoney(invoiceBalance(i))}</td></tr>`).join('')
+    +`<tr class="tot"><td colspan="3">Total</td><td class="num">${fmtMoney(billed)}</td><td class="num">${fmtMoney(paid)}</td><td class="num">${fmtMoney(billed-paid)}</td></tr>`;
+  const pr=pays.map(p=>`<tr><td>${fmtDate(p.date)}</td><td>${escapeHtml(invoiceOf(p).number)}</td><td>${escapeHtml(p.method||'')}</td><td class="num">${fmtMoney(p.amount)}</td></tr>`).join('');
+  closeModal();
+  printReport(`Statement-${c.name.replace(/[^\w\-]+/g,'-')}-${y}`,'Statement',`${y} invoices and payments`,
+    `<div class="rp-to"><div class="h">Prepared for</div><b>${escapeHtml(c.name)}</b>${[c.contactName,...(c.addressLines||[]),c.email].filter(Boolean).map(l=>'<br/>'+escapeHtml(l)).join('')}</div>`
+    +rpBox([['Billed',fmtMoney(billed)],['Paid',fmtMoney(paid)],['Balance due',fmtMoney(billed-paid)]])
+    +`<h4>Invoices</h4><table class="pt"><thead><tr><th>Invoice</th><th>Issued</th><th>Due</th><th class="num">Amount</th><th class="num">Paid</th><th class="num">Balance</th></tr></thead><tbody>${ir}</tbody></table>`
+    +(pr?`<h4>Payments received</h4><table class="pt"><thead><tr><th>Date</th><th>Invoice</th><th>Method</th><th class="num">Amount</th></tr></thead><tbody>${pr}</tbody></table>`:''));
+}
+
+/* ===== accountant workbook ===== */
+function xlMoney(n){return {t:'n',v:Math.round(num(n)*100)/100,z:'#,##0.00'};}
+function xlDate(iso){if(!iso)return '';const [y,m,d]=iso.split('-').map(Number);return {t:'n',v:(Date.UTC(y,m-1,d)-Date.UTC(1899,11,30))/864e5,z:'mm/dd/yyyy'};}
+function exportYearExcel(y){
+  if(typeof XLSX==='undefined'){toast('Excel library did not load. Check your connection.','err');return;}
+  const s=yearStats(y),wb=XLSX.utils.book_new();
+  const add=(name,rows,widths)=>{const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=widths.map(w=>({wch:w}));XLSX.utils.book_append_sheet(wb,ws,name);};
+  add('Summary',[[`${store.settings.business.name||''} ${y} summary`],[],['Billed',xlMoney(s.billed)],['Collected',xlMoney(s.collected)],['Outstanding',xlMoney(s.open)],['Invoices',s.count],['Payments',s.pays.length],[],
+    ['Month','Billed','Collected'],...MONTHS.map((m,i)=>[m,xlMoney(s.billedM[i]),xlMoney(s.collectedM[i])]),
+    ...(s.billedOutside>0.005?[[`Issued outside ${y}`,xlMoney(s.billedOutside),'']]:[]),['Total',xlMoney(s.billed),xlMoney(s.collected)],[],
+    ['Billed follows the year in the invoice number, by issue month. Collected follows the date received.'],...(cashNote(s)?[[cashNote(s)]]:[])],[24,16,16]);
+  add('Invoices',[['Invoice #','Client','Issued','Due','Status','Subtotal','Discount','Tax %','Total','Paid','Balance'],...s.invs.slice().reverse().map(i=>[i.number,clientName(i.clientId),xlDate(i.issueDate),xlDate(i.dueDate),invoiceState(i),xlMoney(invoiceSubtotal(i)),xlMoney(i.discount),num(i.taxRate),xlMoney(invoiceTotal(i)),xlMoney(invoicePaid(i)),xlMoney(invoiceBalance(i))])],[16,24,12,12,10,14,12,8,14,14,14]);
+  add('Payments',[['Date received','Invoice #','Invoice year','Client','Amount','Method','Note'],...s.pays.slice().reverse().map(p=>{const i=invoiceOf(p);return [xlDate(p.date),i?i.number:'',i?invoiceYear(i)||'':'',i?clientName(i.clientId):'',xlMoney(p.amount),p.method||'',p.note||''];})],[14,16,12,24,14,16,30]);
+  add('By client',[['Client','Invoices','Billed','Collected','Outstanding'],...s.clients.map(c=>[c.name,c.count,xlMoney(c.billed),xlMoney(c.collected),xlMoney(c.open)]),['Total',s.count,xlMoney(s.billed),xlMoney(s.collected),xlMoney(s.open)]],[24,10,16,16,16]);
+  XLSX.writeFile(wb,`TCG-${y}-accountant.xlsx`);toast('Excel downloaded');
 }
 
 /* ===== state presence tracker ===== */
@@ -916,12 +1130,10 @@ function renderSettings(){
     </div></div>
     <div class="panel"><div class="panel-h"><h3>Invoice defaults</h3></div><div class="panel-b"><div class="form-grid">
       <label class="fld"><span>Currency (ISO code)</span><input value="${escapeHtml(store.settings.currency||'USD')}" oninput="store.settings.currency=this.value.toUpperCase();persistSettings()" /></label>
-      <label class="fld"><span>Invoice prefix</span><input value="${escapeHtml(store.settings.invoicePrefix||'')}" oninput="store.settings.invoicePrefix=this.value;persistSettings()" /></label>
-      <label class="fld"><span>Next invoice number</span><input type="number" value="${store.settings.nextNumber||1}" oninput="store.settings.nextNumber=parseInt(this.value)||1;persistSettings()" /></label>
       <label class="fld"><span>Default tax rate (%)</span><input type="number" step="0.01" value="${store.settings.defaultTaxRate||0}" oninput="store.settings.defaultTaxRate=num(this.value);persistSettings()" /></label>
       <label class="fld"><span>Payment terms (days)</span><input type="number" value="${store.settings.paymentTermsDays||30}" oninput="store.settings.paymentTermsDays=parseInt(this.value)||30;persistSettings()" /></label>
       <label class="fld"><span>Default invoice notes</span><input value="${escapeHtml(store.settings.notesDefault||'')}" oninput="store.settings.notesDefault=this.value;persistSettings()" /></label>
-    </div></div></div>
+    </div><p class="help" style="margin-top:14px">Invoice numbers fill in by client, such as ${activeYear()}-REN-001. You can change any number on the invoice.</p></div></div>
     <div class="panel"><div class="panel-h"><h3>Import from Excel</h3><span class="eyebrow">.xlsx / .xls / .csv</span></div><div class="panel-b"><p class="help" style="margin-bottom:12px">Upload a workbook. Map your columns on the next screen.</p><input type="file" accept=".xlsx,.xls,.csv" onchange="handleExcel(this.files[0])" style="padding:8px" /></div></div>
     <div class="panel"><div class="panel-h"><h3>Export</h3></div><div class="panel-b"><p class="help" style="margin-bottom:14px">Your data lives in Supabase — saved instantly as you work. These exports are for accountants and offline backups.</p><div class="inline"><button class="btn ghost" onclick="exportInvoicesCSV()">Invoices CSV</button><button class="btn ghost" onclick="exportPaymentsCSV()">Payments CSV</button></div></div></div>
     <div class="panel"><div class="panel-h"><h3>Session</h3></div><div class="panel-b"><p class="help" style="margin-bottom:12px">Signed in. Click below to sign out of this browser.</p><button class="btn ghost" onclick="signOut()">Sign out</button></div></div>
@@ -984,8 +1196,6 @@ async function runImport(){
     const inv={id:uid(),number:numv,clientId:c?c.id:'',issueDate:issue,dueDate:due,status,lineItems:[{title:title||'Professional Fee',detail,quantity:1,rate:total}],taxRate:0,discount:0,notes:''};
     store.invoices.push(inv);newInvoices.push(inv);added++;
     if(m.paid){const paid=parseMoney(r[m.paid]);if(paid>0){const p={id:uid(),invoiceId:inv.id,date:issue||todayISO(),amount:paid,method:'Imported',note:'Imported from Excel'};store.payments.push(p);newPayments.push(p);pays++;}}
-    const pfx=store.settings.invoicePrefix||'';
-    if(numv.startsWith(pfx)){const n=parseInt(numv.slice(pfx.length));if(!isNaN(n)&&n>=store.settings.nextNumber)store.settings.nextNumber=n+1;}
   });
   try{
     if(newClients.length){const {error}=await sb.from('clients').upsert(newClients.map(toDBClient));if(error)throw error;}
@@ -1032,11 +1242,14 @@ function buildPrintArea(inv){
 function downloadPdf(id){
   const inv=store.invoices.find(i=>i.id===id);
   if(!inv){toast('Invoice not found','err');return;}
+  buildPrintArea(inv);
+  printNow(`Invoice-${(inv.number||'invoice').replace(/[^\w\-]/g,'_')}`);
+}
+function printNow(fileName){
   // Set the suggested filename via document title — most browsers use this
   // as the default Save-as-PDF filename.
   const originalTitle=document.title;
-  document.title=`Invoice-${(inv.number||'invoice').replace(/[^\w\-]/g,'_')}`;
-  buildPrintArea(inv);
+  document.title=fileName;
   // Restore the title once the print dialog is dismissed (focus returns to window).
   const restore=()=>{document.title=originalTitle;window.removeEventListener('focus',restore);};
   window.addEventListener('focus',restore);
@@ -1053,6 +1266,7 @@ function svgDoc(){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentCo
 function svgUsers(){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>';}
 function svgCash(){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>';}
 function svgPin(){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z"/><circle cx="12" cy="10" r="3"/></svg>';}
+function svgArchive(){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v10a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9M10 13h4"/></svg>';}
 function svgGear(){return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>';}
 
 /* ===== boot ===== */

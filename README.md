@@ -13,9 +13,18 @@ Built to replace Wave.
 - Track multiple payments per invoice (date, amount, method, note)
 - Auto-computes status: draft, sent, partial, overdue, paid
 - Dashboard: collected by month, outstanding, overdue, top clients, recent activity
-- Payments log across all invoices, with YTD and all-time totals
+- Payments log across all invoices, with current-year and all-time totals
 - Excel import with a column-mapping screen
 - CSV export for invoices and payments
+- Past years: each closed year gets its own summary, invoices, payments, and reports (year-end summary PDF, client statement, accountant Excel, year over year)
+- Invoice numbers fill in per client, per year (2027-REN-001)
+
+## How years work
+
+- An invoice belongs to the year in its number, so `2027-EMP-001` is a 2027 invoice even if it was issued December 30, 2026. Without a year in the number, the issue date decides.
+- A payment belongs to the year it was received.
+- The app moves to a new year on January 1, or as soon as the first invoice numbered for that year exists. Nothing is moved or deleted in the database.
+- Unpaid invoices from earlier years stay visible on the Invoices tab and in Outstanding.
 
 ## How data works
 
